@@ -44,6 +44,16 @@ foreach ( array( array( 'mode' => 'other', 'html' => '<p>x</p>' ), array( 'mode'
 	Shield::handle( 'shield', array( 'op' => 'set', 'enabled' => true, 'links' => array(), 'template' => $bad ) );
 	if ( null !== Shield::page() || '' !== Shield::status()['page'] ) { $fail( 'a page that is not sound, or none, should clear the chosen one' ); }
 }
+// A named answer (0.17.0): used, kept and told apart; one that only repeats the kind is not kept, so the fingerprint stays as before.
+Shield::handle( 'shield', array( 'op' => 'set', 'enabled' => true, 'links' => array(), 'template' => array( 'mode' => 'coming_soon', 'status' => 403, 'html' => '<p>no</p>' ) ) );
+$named = Shield::answer( Shield::page(), '', 'Acme' );
+if ( 403 !== $named['status'] || ! $has( $named, 'X-WPEasy-Shield: coming_soon' ) || preg_grep( '/^Retry-After/', $named['headers'] ) || md5( "coming_soon\n403\n<p>no</p>" ) !== Shield::status()['page'] ) { $fail( 'a named answer was not used' ); }
+Shield::handle( 'shield', array( 'op' => 'set', 'enabled' => true, 'links' => array(), 'template' => array( 'mode' => 'maintenance', 'status' => 503, 'html' => '<p>x</p>' ) ) );
+if ( array( 'mode' => 'maintenance', 'html' => '<p>x</p>' ) !== Shield::page() || md5( "maintenance\n<p>x</p>" ) !== Shield::status()['page'] || 503 !== Shield::answer( Shield::page(), '', 'A' )['status'] ) { $fail( 'an answer the kind already says should not be kept' ); }
+foreach ( array( 302, '403', 999 ) as $odd ) {
+	Shield::handle( 'shield', array( 'op' => 'set', 'enabled' => true, 'links' => array(), 'template' => array( 'mode' => 'coming_soon', 'status' => $odd, 'html' => '<p>x</p>' ) ) );
+	if ( null !== Shield::page() ) { $fail( 'an answer that is not offered should clear the page' ); }
+}
 Shield::handle( 'shield', array( 'op' => 'set', 'enabled' => true, 'links' => array(), 'template' => array( 'mode' => 'maintenance', 'html' => '<p>x</p>' ) ) );
 $before = $GLOBALS['options'];
 $asked = Shield::handle( 'shield', array( 'op' => 'status' ) );

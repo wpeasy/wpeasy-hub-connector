@@ -19,6 +19,8 @@ class Shield {
 	const MAX_PAGE = 400000; // bytes
 	/** The kinds of page the Hub offers => what a visitor's browser is answered with. */
 	const MODES = array( 'development' => 200, 'coming_soon' => 200, 'maintenance' => 503 );
+	/** Since 0.17.0 the Hub may name the answer itself. A kind still says which one it is when none is named. */
+	const STATUSES = array( 200, 401, 403, 404, 500, 503 );
 	const ACTIONS = array( 'shield' );
 	/** The address argument carrying the after-update check's pass, and how long (seconds) a pass is good for. */
 	const HEALTH       = 'wpeasy_hub_health';
@@ -42,21 +44,36 @@ class Shield {
 	public static function status() {
 		$c = self::config();
 		$page = self::page();
-		return array( 'enabled' => ! empty( $c['enabled'] ), 'links' => isset( $c['links'] ) ? count( (array) $c['links'] ) : 0, 'page' => $page ? md5( $page['mode'] . "\n" . $page['html'] ) : '' );
+		return array( 'enabled' => ! empty( $c['enabled'] ), 'links' => isset( $c['links'] ) ? count( (array) $c['links'] ) : 0, 'page' => $page ? self::fingerprint( $page ) : '' );
 	}
 
-	/** The chosen page, or null when none is chosen. @return array{mode: string, html: string}|null */
+	/** The chosen page, or null when none is chosen. @return array{mode: string, html: string, status?: int}|null */
 	public static function page() {
 		$p = get_option( self::PAGE, null );
-		return is_array( $p ) && self::page_ok( $p ) ? array( 'mode' => $p['mode'], 'html' => $p['html'] ) : null;
+		return is_array( $p ) && self::page_ok( $p ) ? self::kept( $p ) : null;
+	}
+
+	/** What is kept of a sound page: the answer only when it is not the one the kind already says. */
+	private static function kept( $p ) {
+		$page = array( 'mode' => $p['mode'], 'html' => $p['html'] );
+		if ( isset( $p['status'] ) && (int) $p['status'] !== self::MODES[ $p['mode'] ] ) {
+			$page['status'] = (int) $p['status'];
+		}
+		return $page;
+	}
+
+	/** Must match the Hub's own (App\Services\ShieldSync::fingerprint). */
+	private static function fingerprint( $page ) {
+		return md5( $page['mode'] . "\n" . ( isset( $page['status'] ) ? $page['status'] . "\n" : '' ) . $page['html'] );
 	}
 
 	private static function page_ok( $p ) {
-		return isset( $p['mode'], $p['html'] ) && is_string( $p['mode'] ) && isset( self::MODES[ $p['mode'] ] ) && is_string( $p['html'] ) && '' !== $p['html'] && strlen( $p['html'] ) <= self::MAX_PAGE;
+		return isset( $p['mode'], $p['html'] ) && is_string( $p['mode'] ) && isset( self::MODES[ $p['mode'] ] ) && is_string( $p['html'] ) && '' !== $p['html'] && strlen( $p['html'] ) <= self::MAX_PAGE
+			&& ( ! isset( $p['status'] ) || in_array( $p['status'], self::STATUSES, true ) );
 	}
 
 	/**
-	 * The Hub sets everything at once: {enabled, message, template: {mode, html} or null, links: [{id, hash, expires}]}. It may also just ask what the website holds ("status", changes nothing):
+	 * The Hub sets everything at once: {enabled, message, template: {mode, status, html} or null, links: [{id, hash, expires}]}. It may also just ask what the website holds ("status", changes nothing):
 	 * some hosts replace a 503 with their own error page, and this is how the Hub learns that the error is the maintenance shield.
 	 */
 	public static function handle( $action, $data ) {
@@ -76,7 +93,7 @@ class Shield {
 		$msg = isset( $data['message'] ) ? trim( wp_strip_all_tags( (string) $data['message'] ) ) : '';
 		update_option( self::OPTION, array( 'enabled' => ! empty( $data['enabled'] ), 'message' => substr( $msg, 0, 600 ), 'links' => $links, 'set' => time() ), true ); // autoloaded: it is read on every request
 		if ( isset( $data['template'] ) && is_array( $data['template'] ) && self::page_ok( $data['template'] ) ) {
-			update_option( self::PAGE, array( 'mode' => $data['template']['mode'], 'html' => $data['template']['html'] ), false ); // written in the Hub by an administrator, arrived in a signed request
+			update_option( self::PAGE, self::kept( $data['template'] ), false ); // written in the Hub by an administrator, arrived in a signed request
 		} else {
 			delete_option( self::PAGE );
 		}
@@ -167,18 +184,19 @@ class Shield {
 	/**
 	 * What a stopped visitor is answered with.
 	 *
-	 * @param array{mode: string, html: string}|null $page The page chosen in the Hub, or null for the built-in one.
+	 * @param array{mode: string, html: string, status?: int}|null $page The page chosen in the Hub, or null for the built-in one.
 	 * @return array{status: int, headers: array<int, string>, body: string}
 	 */
 	public static function answer( $page, $message, $name ) {
 		$headers = array( 'X-Robots-Tag: noindex, nofollow, noarchive', 'Content-Type: text/html; charset=utf-8', 'X-WPEasy-Shield: ' . ( $page ? $page['mode'] : 'default' ) );
 		$msg = '' !== (string) $message ? $message : __( 'This website is in development. You need a preview link from the developer to view it.', 'wpeasy-hub-connector' );
 		if ( $page ) {
-			if ( 'maintenance' === $page['mode'] ) {
+			$status = isset( $page['status'] ) ? (int) $page['status'] : self::MODES[ $page['mode'] ];
+			if ( 503 === $status ) {
 				$headers[] = 'Retry-After: 3600';
 			}
 			// One pass, so a name or message that itself looks like a placeholder is left as typed.
-			return array( 'status' => self::MODES[ $page['mode'] ], 'headers' => $headers, 'body' => strtr( $page['html'], array( '{{site_name}}' => esc_html( $name ), '{{message}}' => esc_html( $msg ) ) ) );
+			return array( 'status' => $status, 'headers' => $headers, 'body' => strtr( $page['html'], array( '{{site_name}}' => esc_html( $name ), '{{message}}' => esc_html( $msg ) ) ) );
 		}
 		$name = esc_html( $name );
 		return array(
