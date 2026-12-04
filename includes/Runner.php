@@ -42,24 +42,65 @@ class Runner {
 		return array_merge( array( 'ok' => false, 'status' => 'failed', 'message' => $message ), $extra );
 	}
 
-	/** True when WordPress failed before it touched any files (the download or the package): the old version is still in place, so there is nothing to put back. */
-	private static function untouched( $result, $skin ) {
-		$codes = array( 'download_failed', 'http_request_failed', 'no_package', 'incompatible_archive', 'fs_unavailable', 'fs_no_plugins_dir', 'fs_no_themes_dir', 'fs_no_content_dir', 'fs_no_root_dir' );
-		foreach ( array( $result, isset( $skin->result ) ? $skin->result : null ) as $e ) {
-			if ( is_wp_error( $e ) && in_array( $e->get_error_code(), $codes, true ) ) {
-				return true;
+	/** The codes of errors that happen before WordPress touches any files (the download or the package): the old version is still in place, so there is nothing to put back. */
+	const UNTOUCHED = array( 'download_failed', 'http_request_failed', 'no_package', 'incompatible_archive', 'fs_unavailable', 'fs_no_plugins_dir', 'fs_no_themes_dir', 'fs_no_content_dir', 'fs_no_root_dir', 'up_to_date' );
+
+	/**
+	 * Every error WordPress reported for this upgrade: what it returned, what its skin kept, and (with the Ajax skin) every error raised on the way. A failed download is the
+	 * important case: WordPress's upgrader then returns plain false with no error, and the reason is only in the skin.
+	 *
+	 * @return list<array{code: string, message: string, detail: string}>
+	 */
+	private static function errors( $result, $skin ) {
+		$found = array();
+		$add   = function ( $e ) use ( &$found ) {
+			if ( ! is_wp_error( $e ) ) {
+				return;
 			}
+			foreach ( $e->get_error_codes() as $code ) {
+				$data = $e->get_error_data( $code );
+				if ( is_array( $data ) || is_object( $data ) ) {
+					$data = wp_json_encode( $data );
+				}
+				$found[ $code . '|' . $e->get_error_message( $code ) ] = array( 'code' => (string) $code, 'message' => (string) $e->get_error_message( $code ), 'detail' => substr( (string) $data, 0, 300 ) );
+			}
+		};
+		$add( $result );
+		$add( isset( $skin->result ) ? $skin->result : null );
+		if ( ( ! $result || is_wp_error( $result ) ) && method_exists( $skin, 'get_errors' ) ) { // only when it did not succeed: a passing warning never turns a good update into a failure
+			$add( $skin->get_errors() );
 		}
-		return false;
+		return array_values( $found );
 	}
 
-	/** Why an upgrade did not work, in words, or null when it did. (WordPress returns true, an array, false or a WP_Error; the skin keeps its own error in ->result.) */
-	private static function why_not( $result, $skin ) {
-		if ( is_wp_error( $result ) ) {
-			return $result->get_error_message();
+	/** The error that explains it best: one from before any file was touched when there is one, else the first. */
+	private static function main_error( $result, $skin ) {
+		$all = self::errors( $result, $skin );
+		foreach ( $all as $e ) {
+			if ( in_array( $e['code'], self::UNTOUCHED, true ) ) {
+				return $e;
+			}
 		}
-		if ( isset( $skin->result ) && is_wp_error( $skin->result ) ) {
-			return $skin->result->get_error_message();
+		return $all ? $all[0] : null;
+	}
+
+	/** True when WordPress failed before it touched any files. */
+	private static function untouched( $result, $skin ) {
+		$e = self::main_error( $result, $skin );
+		return $e && in_array( $e['code'], self::UNTOUCHED, true );
+	}
+
+	/** What the Hub is told about the error, so it can tell a busy vendor (try again later) from a licence problem (do not). */
+	private static function error_info( $result, $skin ) {
+		$e = self::main_error( $result, $skin );
+		return $e ? array( 'error' => array( 'code' => $e['code'], 'detail' => $e['detail'], 'codes' => array_slice( array_column( self::errors( $result, $skin ), 'code' ), 0, 5 ) ) ) : array();
+	}
+
+	/** Why an upgrade did not work, in words, or null when it did. (WordPress returns true, an array, false or a WP_Error; the skin keeps its own errors.) */
+	private static function why_not( $result, $skin ) {
+		$e = self::main_error( $result, $skin );
+		if ( $e ) {
+			return trim( $e['message'] . ( '' !== $e['detail'] && false === strpos( $e['message'], $e['detail'] ) ? ' ' . $e['detail'] : '' ) );
 		}
 		if ( ! $result ) {
 			return __( 'WordPress could not update it.', 'wpeasy-hub-connector' );
@@ -81,8 +122,9 @@ class Runner {
 		return array( 'ok' => true, 'status' => 'updated', 'message' => __( 'Already updated.', 'wpeasy-hub-connector' ), 'from' => $version, 'to' => $version, 'backup' => false );
 	}
 
+	/** The Ajax skin keeps every error raised during the upgrade (the automatic one does not), so a failed download can be told apart from a broken update. */
 	private static function skin() {
-		return new \Automatic_Upgrader_Skin();
+		return class_exists( 'WP_Ajax_Upgrader_Skin' ) ? new \WP_Ajax_Upgrader_Skin() : new \Automatic_Upgrader_Skin();
 	}
 
 	private static function plugin( $file, $wanted ) {
@@ -124,7 +166,7 @@ class Runner {
 			$why = self::why_not( $result, $skin );
 			if ( null !== $why ) {
 				if ( self::untouched( $result, $skin ) ) {
-					return self::fail( $why . ' ' . __( 'Nothing was changed on the website.', 'wpeasy-hub-connector' ), array( 'from' => $from ) );
+					return self::fail( $why . ' ' . __( 'Nothing was changed on the website.', 'wpeasy-hub-connector' ), array( 'from' => $from, 'untouched' => true ) + self::error_info( $result, $skin ) );
 				}
 				return self::put_back( 'plugin', $backup, $source, $file, $active, $net, $why, $from );
 			}
@@ -175,7 +217,7 @@ class Runner {
 			$why = self::why_not( $result, $skin );
 			if ( null !== $why ) {
 				if ( self::untouched( $result, $skin ) ) {
-					return self::fail( $why . ' ' . __( 'Nothing was changed on the website.', 'wpeasy-hub-connector' ), array( 'from' => $from ) );
+					return self::fail( $why . ' ' . __( 'Nothing was changed on the website.', 'wpeasy-hub-connector' ), array( 'from' => $from, 'untouched' => true ) + self::error_info( $result, $skin ) );
 				}
 				return self::put_back( 'theme', $backup, $source, null, false, false, $why, $from );
 			}
@@ -207,9 +249,14 @@ class Runner {
 			}
 			return self::fail( __( 'No WordPress update is offered any more.', 'wpeasy-hub-connector' ) );
 		}
-		$result = ( new \Core_Upgrader( self::skin() ) )->upgrade( $offer );
-		if ( is_wp_error( $result ) ) {
-			return self::fail( $result->get_error_message(), array( 'from' => $from ) );
+		$skin   = self::skin();
+		$result = ( new \Core_Upgrader( $skin ) )->upgrade( $offer );
+		if ( is_wp_error( $result ) || ! $result ) {
+			$extra = array( 'from' => $from ) + self::error_info( $result, $skin );
+			if ( self::untouched( $result, $skin ) ) {
+				$extra['untouched'] = true;
+			}
+			return self::fail( (string) self::why_not( $result, $skin ), $extra );
 		}
 		$health = Health::check();
 		if ( ! $health['ok'] ) {
