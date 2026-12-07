@@ -4,7 +4,7 @@ Tags: management, updates, monitoring
 Requires at least: 6.0
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 0.18.0
+Stable tag: 0.18.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -18,6 +18,9 @@ After that the website reports, once a day, its WordPress and PHP versions, its 
 Every report is signed with a secret agreed at pairing, so the Hub can tell it really came from this website.
 
 == Changelog ==
+
+= 0.18.1 =
+* Moving to a new host: the address rules are now really rebuilt (WordPress was putting the job off and the request ended first), and loose files such as robots.txt are changed to the new address too.
 
 = 0.18.0 =
 * Updates: when an update cannot be downloaded (a busy or unreachable vendor, a licence that is not active), the website now tells the Hub exactly why, so the Hub can try a temporary problem again later. A failed download no longer puts back a backup that was never needed: nothing was changed.
