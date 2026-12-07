@@ -91,7 +91,8 @@ class RestoreState {
 	 * @return array{flushed: bool, htaccess: bool}
 	 */
 	public static function flush_permalinks() {
-		if ( ! function_exists( 'flush_rewrite_rules' ) ) {
+		// Never claim it was done when WordPress would only have put it off.
+		if ( ! function_exists( 'flush_rewrite_rules' ) || ( function_exists( 'did_action' ) && ! did_action( 'wp_loaded' ) ) ) {
 			return array( 'flushed' => false, 'htaccess' => false );
 		}
 		foreach ( array( 'wp-admin/includes/misc.php', 'wp-admin/includes/file.php' ) as $inc ) {

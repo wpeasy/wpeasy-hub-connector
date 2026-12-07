@@ -18,12 +18,24 @@ class Remote {
 		add_action( 'init', array( __CLASS__, 'maybe_handle' ), 1 );
 	}
 
+	/** Is this a request that must wait until WordPress has loaded completely? */
+	public static function needs_full_load( $body ) {
+		$data = json_decode( (string) $body, true );
+		return is_array( $data ) && isset( $data['action'] ) && 'restore_finish' === $data['action'] && ! empty( $data['permalinks'] );
+	}
+
 	public static function maybe_handle() {
 		if ( ! isset( $_GET['wpeasy_hub_action'] ) || 'POST' !== ( isset( $_SERVER['REQUEST_METHOD'] ) ? $_SERVER['REQUEST_METHOD'] : '' ) ) {
 			return;
 		}
-		nocache_headers();
 		$body = (string) file_get_contents( 'php://input' );
+		// WordPress only rebuilds its address rules once it has finished loading: asked any earlier it puts the job off, and this request ends before the job is ever done. So wait
+		// (before the signature is looked at, because its one-time number may only be used once).
+		if ( self::needs_full_load( $body ) && ! did_action( 'wp_loaded' ) ) {
+			add_action( 'wp_loaded', array( __CLASS__, 'maybe_handle' ), 1 );
+			return;
+		}
+		nocache_headers();
 		if ( ! self::verified( $body ) ) {
 			wp_send_json( array( 'ok' => false ), 403 );
 		}

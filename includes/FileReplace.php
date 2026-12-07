@@ -25,6 +25,9 @@ class FileReplace {
 	/** Folders inside wp-content that the 'content' place never searches: the places above, caches (rebuilt by themselves), backups and logs. */
 	const CONTENT_SKIP = array( 'plugins', 'themes', 'uploads', 'mu-plugins', 'upgrade', 'cache', 'languages', 'backups', 'backup', 'updraft', 'ai1wm-backups', 'wpvividbackups', 'wflogs', 'et-cache', 'litespeed', 'w3tc-config', 'wp-rocket-config', 'sessions', 'temp', 'tmp', 'logs', 'log' );
 
+	/** Text files lying directly in the website's own folder that may hold its address (robots.txt, a sitemap, a web manifest). Never PHP there: that is WordPress itself and wp-config. */
+	const LOOSE_ROOT_EXT = array( 'txt', 'xml', 'json', 'webmanifest', 'html', 'htm' );
+
 	public static function handle( $op, $data, $o ) {
 		switch ( $op ) {
 			case 'fscan_start':
@@ -74,6 +77,15 @@ class FileReplace {
 			}
 			if ( ! $inside ) {
 				$kept[] = $r;
+			}
+		}
+		// 'loose': only the files lying directly in wp-content and in the website's folder, never the folders in them (those are the places above).
+		if ( in_array( 'loose', $scopes, true ) ) {
+			foreach ( array( WP_CONTENT_DIR, untrailingslashit( ABSPATH ) ) as $dir ) {
+				$real = realpath( $dir );
+				if ( $real && is_dir( $real ) ) {
+					$kept[] = array( 'loose', wp_normalize_path( $real ) );
+				}
 			}
 		}
 		return $kept;
@@ -134,6 +146,15 @@ class FileReplace {
 		$capped = false;
 		foreach ( $roots as $r ) {
 			list( $scope, $dir ) = $r;
+			if ( 'loose' === $scope ) {
+				$allowed = rtrim( wp_normalize_path( (string) realpath( untrailingslashit( ABSPATH ) ) ), '/' ) === $dir ? self::LOOSE_ROOT_EXT : $ext;
+				foreach ( new \FilesystemIterator( $dir, \FilesystemIterator::SKIP_DOTS ) as $f ) {
+					if ( $f->isFile() && ! $f->isLink() && in_array( strtolower( pathinfo( $f->getFilename(), PATHINFO_EXTENSION ) ), $allowed, true ) && 0 !== strpos( $f->getFilename(), 'wpeasy-' ) && count( $files ) < self::MAX_FILES ) {
+						$files[] = array( wp_normalize_path( $f->getPathname() ), $scope );
+					}
+				}
+				continue;
+			}
 			$it = new \RecursiveIteratorIterator( new \RecursiveCallbackFilterIterator( new \RecursiveDirectoryIterator( $dir, \FilesystemIterator::SKIP_DOTS ), function ( $cur ) use ( $skip ) {
 				if ( $cur->isLink() ) {
 					return false;

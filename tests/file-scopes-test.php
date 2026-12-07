@@ -16,6 +16,7 @@ function get_stylesheet_directory() { return WP_CONTENT_DIR . '/themes/active'; 
 function get_template_directory() { return WP_CONTENT_DIR . '/themes/active'; }
 function get_theme_root() { return WP_CONTENT_DIR . '/themes'; }
 function __( $s ) { return $s; }
+function untrailingslashit( $s ) { return rtrim( $s, '/' ); }
 require __DIR__ . '/../includes/FileReplace.php';
 $roots = new ReflectionMethod( 'WPEasy\HubConnector\FileReplace', 'roots' );
 $roots->setAccessible( true );
@@ -43,6 +44,10 @@ foreach ( array( array( 'theme', 'themes' ), array( 'themes', 'theme' ) ) as $or
 // other wp-content folders: a site's own, a page builder's; never caches, backups, logs, hidden folders, links, the places above, the plugin's own folders, loose files
 $got = $names( array( 'content' ) );
 if ( $got !== array( 'builder-css (content)', 'my-data (content)' ) ) { $fail( 'content: ' . json_encode( $got ) ); }
+
+// loose files: the website's folder and wp-content themselves, added beside the others without swallowing them
+$got = $names( array( 'plugins', 'loose' ) );
+if ( count( $got ) !== 3 ) { $fail( 'loose: ' . json_encode( $got ) ); }
 
 // everything at once: each folder once
 $got = $names( array( 'uploads', 'theme', 'themes', 'plugins', 'mu-plugins', 'content' ) );
