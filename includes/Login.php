@@ -36,7 +36,7 @@ class Login {
 		wp_set_auth_cookie( $user->ID, false, is_ssl() );
 		do_action( 'wp_login', $user->user_login, $user );
 		do_action( 'wpeasy_hub_connector_login', $user );
-		wp_safe_redirect( admin_url() );
+		wp_safe_redirect( user_can( $user, 'read' ) ? admin_url() : home_url( '/' ) );
 		exit;
 	}
 
@@ -46,15 +46,25 @@ class Login {
 			return null;
 		}
 		$p = LoginToken::read( $token, Store::get( 'secret' ), Store::get( 'connection' ), time() );
-		if ( ! $p ) {
+		if ( ! $p || ( isset( $p['k'] ) && 'link' === $p['k'] ) ) {
 			return null;
 		}
 		if ( ! self::claim_nonce( $p['n'] ) ) {
 			return null; // a login works once, even if two requests arrive at the same instant
 		}
 
+		$kind = isset( $p['k'] ) ? (string) $p['k'] : '';
+		if ( '' !== $kind && 'portal' !== $kind ) {
+			return null; // a "link" token never signs anyone in
+		}
 		$user = get_userdata( (int) $p['u'] );
-		if ( ! $user || ! in_array( 'administrator', (array) $user->roles, true ) || ! user_can( $user, 'manage_options' ) ) {
+		if ( ! $user ) {
+			return null;
+		}
+		if ( 'portal' === $kind ) {
+			return $user; // a client signing in as the WordPress user they connected themselves (they proved it by signing in here once): any role
+		}
+		if ( ! in_array( 'administrator', (array) $user->roles, true ) || ! user_can( $user, 'manage_options' ) ) {
 			return null;
 		}
 		return $user;

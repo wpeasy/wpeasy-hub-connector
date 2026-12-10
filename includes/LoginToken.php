@@ -10,9 +10,15 @@ defined( 'ABSPATH' ) || exit;
  *   sig     = HMAC-SHA256( secret, "login-v1\n" . base64url(payload) )
  *
  * It is only ever sent in a POST body (never in an address), lasts about a minute and works once.
+ *
+ * Optional "k" (kind): absent = a staff login, which only ever signs in an administrator; "portal" = a client signing in from the Hub's portal as the WordPress
+ * user they connected themselves (any role); "link" = connecting a portal login to a WordPress user (never signs anyone in; see PortalLink).
  */
 class LoginToken {
 	const MAX_LIFETIME = 120;
+
+	/** A "connect my WordPress login" token from the client portal (kind "link") lasts longer: the person may have to sign in, or reset a forgotten password, first. */
+	const LINK_LIFETIME = 1800;
 
 	public static function b64( $s ) {
 		return rtrim( strtr( base64_encode( $s ), '+/', '-_' ), '=' );
@@ -23,7 +29,7 @@ class LoginToken {
 	}
 
 	/** @return array|null the payload when the token is genuine, current and addressed to this connection; null otherwise */
-	public static function read( $token, $secret, $connection, $now ) {
+	public static function read( $token, $secret, $connection, $now, $max = self::MAX_LIFETIME ) {
 		$parts = explode( '.', (string) $token );
 		if ( 2 !== count( $parts ) || strlen( $token ) > 2000 ) {
 			return null;
@@ -36,7 +42,7 @@ class LoginToken {
 			return null;
 		}
 		$exp = (int) ( $p['e'] ?? 0 );
-		if ( $exp < $now || $exp - $now > self::MAX_LIFETIME ) {
+		if ( $exp < $now || $exp - $now > $max ) {
 			return null;
 		}
 		return $p;

@@ -110,7 +110,7 @@ class Shield {
 			return true;
 		}
 		// The Hub's one-click login checks its own signed token.
-		return isset( $_GET['wpeasy_hub_login'] ) || isset( $_GET['wpeasy_hub_action'] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		return isset( $_GET['wpeasy_hub_login'] ) || isset( $_GET['wpeasy_hub_action'] ) || isset( $_GET['wpeasy_hub_link'] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 	}
 
 	private static function sign( $id, $exp ) {

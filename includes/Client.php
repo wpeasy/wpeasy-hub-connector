@@ -95,6 +95,15 @@ class Client {
 		);
 	}
 
+	/** A signed POST to the Hub (connecting a portal login). @return array{ok: bool, message: string, data?: array} */
+	public static function signed_post( $path, array $payload ) {
+		if ( ! Store::connected() ) {
+			return array( 'ok' => false, 'message' => __( 'Not connected.', 'wpeasy-hub-connector' ) );
+		}
+		$body = wp_json_encode( $payload );
+		return self::post( Store::get( 'hub_url' ) . $path, $body, self::signed_headers( 'POST', $path, $body ) );
+	}
+
 	/** A signed GET to the Hub (the update check). @return array{ok: bool, message: string, data?: array} */
 	public static function signed_get( $path ) {
 		if ( ! Store::connected() ) {
