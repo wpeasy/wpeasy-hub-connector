@@ -10,6 +10,18 @@ class Report {
 		require_once ABSPATH . 'wp-admin/includes/update.php';
 		require_once ABSPATH . 'wp-admin/includes/theme.php';
 
+		// Right after any plugin, theme or WordPress update, WordPress throws its list of available updates away and only fetches a new one later. A report made in
+		// that gap would tell the Hub "nothing waiting" (seen 2026-12-11 on every website straight after the connector updated itself), so fetch the list first.
+		if ( ! $refresh ) {
+			foreach ( array( 'update_plugins', 'update_themes', 'update_core' ) as $list ) {
+				$saved = get_site_transient( $list );
+				if ( ! is_object( $saved ) || empty( $saved->last_checked ) ) {
+					$refresh = true;
+					break;
+				}
+			}
+		}
+
 		if ( $refresh ) {
 			// Ask WordPress to look for updates now (it keeps its own 12 hour cache otherwise), and forget what the Hub said last time about this plugin's own newest version.
 			delete_site_transient( Updater::CACHE );

@@ -4,7 +4,7 @@ Tags: management, updates, monitoring
 Requires at least: 6.0
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 0.19.0
+Stable tag: 0.19.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -18,6 +18,9 @@ After that the website reports, once a day, its WordPress and PHP versions, its 
 Every report is signed with a secret agreed at pairing, so the Hub can tell it really came from this website.
 
 == Changelog ==
+
+= 0.19.1 =
+* A report made just after an update no longer says "no updates waiting": when WordPress has thrown its list of available updates away, the plugin fetches a fresh one first.
 
 = 0.19.0 =
 * Clients can connect their own WordPress login to their Hub portal (they sign in here once and confirm), then log in from the portal with one click, as any role.
