@@ -43,4 +43,21 @@ check( 1 === $n && false !== strpos( $out, 'src="https://ok.com/new.png"' ) && f
 list( $out, $n ) = L::transform( '<img src="https://other.com/a.png"><a href="https://x.com">l</a>', $base, $pic, 'unlink' );
 check( 0 === $n, 'another picture is left alone' );
 
+
+// Beaver Builder data: a tree of module objects; a photo's src setting is the whole address, a text module holds HTML.
+$old  = 'https://old.example.com/wp-content/uploads/sites/1202/2021/05/favicon.png';
+$tree = array(
+	'a1' => (object) array( 'type' => 'module', 'settings' => (object) array( 'type' => 'photo', 'photo' => '25445', 'photo_src' => $old, 'link_url' => '' ) ),
+	'a2' => (object) array( 'type' => 'module', 'settings' => (object) array( 'type' => 'rich-text', 'text' => '<p>Logo <img src="' . $old . '" alt=""> and <a href="https://keep.example.com/">this</a></p>' ) ),
+	'a3' => (object) array( 'type' => 'module', 'settings' => (object) array( 'type' => 'button', 'link' => 'https://keep.example.com/' ) ),
+);
+list( $out, $n ) = L::builder( $tree, $base, $old, 'unlink' );
+check( 2 === $n, 'builder: a photo setting and a picture in HTML are found' );
+check( '' === $out['a1']->settings->photo_src && '25445' === $out['a1']->settings->photo, 'builder: unlink empties the photo address and leaves other settings' );
+check( false === strpos( $out['a2']->settings->text, 'favicon' ) && false !== strpos( $out['a2']->settings->text, 'keep.example.com' ), 'builder: HTML is changed like page text' );
+check( 'https://keep.example.com/' === $out['a3']->settings->link, 'builder: other addresses are left alone' );
+list( $out, $n ) = L::builder( $tree, $base, $old, 'replace', 'https://new.example.com/favicon.png' );
+check( 2 === $n && 'https://new.example.com/favicon.png' === $out['a1']->settings->photo_src, 'builder: replace sets the new address' );
+list( $out, $n ) = L::builder( array( 'x' => (object) array( 'settings' => (object) array( 'heading' => 'A title with words' ) ) ), $base, $old, 'unlink' );
+check( 0 === $n, 'builder: plain words are never mistaken for an address' );
 echo "link-editor-test OK\n";

@@ -88,6 +88,54 @@ class LinkEditor {
 		return array( $out, $count );
 	}
 
+	/**
+	 * Page-builder data (Beaver Builder keeps each page as a tree of modules in post meta; what visitors see is drawn from it, not from the post's text).
+	 * Walks every value: a setting that is exactly the address (a photo's src, a button's link) is emptied by unlink or set to the new address by replace; a setting holding HTML is changed like page text. Pure, so it can be tested alone.
+	 *
+	 * @return array{0: mixed, 1: int} The changed data and how many places changed.
+	 */
+	public static function builder( $data, $base, $url, $op, $to = '' ) {
+		$count  = 0;
+		$target = self::norm( $url );
+		$walk   = function ( $v ) use ( &$walk, &$count, $base, $url, $op, $to, $target ) {
+			if ( is_array( $v ) ) {
+				foreach ( $v as $k => $x ) {
+					$v[ $k ] = $walk( $x );
+				}
+				return $v;
+			}
+			if ( is_object( $v ) ) {
+				$v = clone $v; // a copy: the caller's data is left as it was
+				foreach ( get_object_vars( $v ) as $k => $x ) {
+					$v->$k = $walk( $x );
+				}
+				return $v;
+			}
+			if ( ! is_string( $v ) || '' === $v ) {
+				return $v;
+			}
+			if ( false === strpos( $v, '<' ) && false === strpos( $v, ' ' ) ) {
+				$abs = self::resolve( html_entity_decode( $v, ENT_QUOTES | ENT_HTML5, 'UTF-8' ), $base );
+				if ( null !== $abs && self::norm( $abs ) === $target ) {
+					++$count;
+					return 'unlink' === $op ? '' : $to;
+				}
+				return $v;
+			}
+			if ( false !== strpos( $v, '<' ) ) {
+				list( $new, $n ) = self::transform( $v, $base, $url, $op, $to );
+				$count          += $n;
+				return $n ? $new : $v;
+			}
+			return $v;
+		};
+		$out = $walk( $data );
+		return array( $out, $count );
+	}
+
+	/** Beaver Builder's own copies of a page: the published layout and the one being edited. */
+	const BUILDER_KEYS = array( '_fl_builder_data', '_fl_builder_draft' );
+
 	/** Makes a link absolute, the way a browser would (and the Hub's crawler did). Null for things that are not web addresses worth comparing (#, mailto, tel). */
 	public static function resolve( $href, $base ) {
 		$href = trim( $href );
@@ -166,33 +214,69 @@ class LinkEditor {
 			}
 		}
 
+		// Posts with Beaver Builder data that mention it (pages, and the saved rows and templates they include).
+		if ( '' !== $tail ) {
+			$keys = "'" . implode( "','", self::BUILDER_KEYS ) . "'";
+			$rows = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT post_id FROM {$wpdb->postmeta} WHERE meta_key IN ($keys) AND meta_value LIKE %s LIMIT %d", $like, self::MAX_POSTS ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+			foreach ( (array) $rows as $id ) {
+				$ids[ (int) $id ] = true;
+			}
+		}
+
 		$changed = 0;
+		$builder = 0;
 		$posts   = array();
 		kses_remove_filters(); // this runs with nobody signed in: WordPress must not "clean" the content it saves
 		foreach ( array_keys( $ids ) as $id ) {
 			$post = get_post( $id );
-			if ( ! $post || '' === $post->post_content ) {
+			if ( ! $post || in_array( $post->post_status, array( 'trash', 'auto-draft' ), true ) ) {
 				continue;
 			}
-			$base                = get_permalink( $post ) ?: home_url( '/' );
-			list( $new, $count ) = self::transform( $post->post_content, $base, $url, $op, $to );
-			if ( ! $count || $new === $post->post_content ) {
-				continue;
+			$base  = get_permalink( $post ) ?: home_url( '/' );
+			$count = 0;
+			foreach ( self::BUILDER_KEYS as $key ) {
+				$data = get_post_meta( $post->ID, $key, true );
+				if ( empty( $data ) || ( ! is_array( $data ) && ! is_object( $data ) ) ) {
+					continue;
+				}
+				list( $new_data, $n ) = self::builder( $data, $base, $url, $op, $to );
+				if ( $n ) {
+					update_post_meta( $post->ID, $key, wp_slash( $new_data ) );
+					if ( '_fl_builder_data' === $key ) {
+						$count   += $n;
+						$builder += $n;
+					}
+				}
 			}
-			$saved = wp_update_post( wp_slash( array( 'ID' => $post->ID, 'post_content' => $new ) ), true );
-			if ( is_wp_error( $saved ) ) {
-				kses_init();
-				return self::fail( $saved->get_error_message() );
+			if ( '' !== $post->post_content ) {
+				list( $new, $n ) = self::transform( $post->post_content, $base, $url, $op, $to );
+				if ( $n && $new !== $post->post_content ) {
+					$saved = wp_update_post( wp_slash( array( 'ID' => $post->ID, 'post_content' => $new ) ), true );
+					if ( is_wp_error( $saved ) ) {
+						kses_init();
+						return self::fail( $saved->get_error_message() );
+					}
+					$count = max( $count, $n ); // Beaver Builder also keeps a copy of the page in the text: the same link, counted once
+				}
+			}
+			if ( ! $count ) {
+				continue;
 			}
 			$changed += $count;
 			$posts[]  = array( 'id' => (int) $post->ID, 'title' => mb_substr( wp_strip_all_tags( get_the_title( $post ) ), 0, 120 ) );
 		}
 		kses_init();
+		if ( $builder && class_exists( '\\FLBuilderModel' ) && method_exists( '\\FLBuilderModel', 'delete_asset_cache_for_all_posts' ) ) {
+			\FLBuilderModel::delete_asset_cache_for_all_posts(); // Beaver Builder draws pages from its saved files until they are made again
+		}
+		if ( $changed ) {
+			CacheClear::run();
+		}
 
 		if ( ! $changed ) {
-			return array( 'ok' => true, 'status' => 'not_found', 'message' => __( 'The link was not found in the text of any page or post. It may be in a menu, a widget, a template or a page builder, which the Hub cannot edit.', 'wpeasy-hub-connector' ), 'changed' => 0, 'posts' => array() );
+			return array( 'ok' => true, 'status' => 'not_found', 'message' => __( 'The link was not found in the text or Beaver Builder layout of any page or post. It may be in a menu, a widget, a theme template, another page builder or a gallery of the media library, which the Hub cannot edit.', 'wpeasy-hub-connector' ), 'changed' => 0, 'posts' => array() );
 		}
-		return array( 'ok' => true, 'status' => 'done', 'message' => '', 'changed' => $changed, 'posts' => $posts );
+		return array( 'ok' => true, 'status' => 'done', 'message' => '', 'changed' => $changed, 'builder' => $builder, 'posts' => $posts );
 	}
 
 	private static function post_for( $page ) {
