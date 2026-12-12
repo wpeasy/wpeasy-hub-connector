@@ -12,6 +12,8 @@ require_once __DIR__ . '/includes/Backup.php';
 \WPEasy\HubConnector\Backup::purge();
 delete_option( 'wpeasy_hub_connector' );
 delete_option( 'wpeasy_hub_shield' );
+delete_option( 'wpeasy_hub_activity' );
+delete_option( 'wpeasy_hub_changes' );
 delete_option( 'wpeasy_hub_shield_page' );
 wp_clear_scheduled_hook( 'wpeasy_hub_connector_report' );
 wp_clear_scheduled_hook( 'wpeasy_hub_connector_backups' );

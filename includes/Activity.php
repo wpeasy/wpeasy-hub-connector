@@ -16,6 +16,13 @@ class Activity {
 	const KEEP_DAYS = 60;
 	const SEND_DAYS = 45;
 	const MAX_IDS   = 5000;
+	/** Each change itself (what, when, a link, who) is kept in its own option: at most MAX_CHANGES for KEEP_DAYS, and the newest SEND_CHANGES go with every report (the Hub keeps the history). */
+	const CHANGES_OPTION = 'wpeasy_hub_changes';
+	const MAX_CHANGES    = 1000;
+	const SEND_CHANGES   = 100;
+	const MAX_PER_REQUEST = 200;
+	/** What a status change is called in the list of changes. */
+	const ACTION_NAMES = array( 'publish' => 'published', 'draft' => 'drafted', 'pending' => 'pending', 'private' => 'made_private', 'future' => 'scheduled', 'trash' => 'trashed' );
 	/** The counters a day and a content type can hold. */
 	const COUNTERS  = array( 'added', 'edited', 'deleted', 'to_publish', 'to_draft', 'to_pending', 'to_private', 'to_future', 'to_trash' );
 	/** Statuses whose arrival is counted (as "to_<status>"). */
@@ -28,6 +35,9 @@ class Activity {
 	/** @var array<int, true>|null the posts already counted as edited today (loaded once) */
 	private static $edited = null;
 	private static $hooked = false;
+	/** @var array<int, array<string, mixed>> the changes made in this request, written once at the end */
+	private static $events = array();
+	private static $seq = 0;
 
 	public static function init() {
 		add_action( 'transition_post_status', array( __CLASS__, 'on_transition' ), 10, 3 );
@@ -80,10 +90,44 @@ class Activity {
 			if ( 'publish' === $new ) {
 				self::add( $type, 'to_publish' ); // made and published in one go: it was published
 			}
+			self::log( $post, 'added', (string) $new );
 			return;
 		}
 		if ( in_array( $new, self::STATUSES, true ) ) {
 			self::add( $type, 'to_' . $new );
+			self::log( $post, self::ACTION_NAMES[ $new ], (string) $new, (string) $old );
+		}
+	}
+
+	/**
+	 * Writes down one change: what it was, which item (title and links) and who did it. A title, an address and a person's display name, nothing of the content itself, never an email address.
+	 *
+	 * @param object $post
+	 */
+	private static function log( $post, $action, $status, $from = '' ) {
+		if ( count( self::$events ) >= self::MAX_PER_REQUEST ) {
+			return; // a bulk import: the counts still have it all
+		}
+		$id    = (int) $post->ID;
+		$user  = function_exists( 'wp_get_current_user' ) ? wp_get_current_user() : null;
+		$title = isset( $post->post_title ) ? trim( wp_strip_all_tags( (string) $post->post_title ) ) : '';
+		++self::$seq;
+		self::$events[] = array(
+			'id'     => $id . '-' . $action . '-' . time() . '-' . self::$seq,
+			't'      => gmdate( 'Y-m-d H:i:s' ),
+			'post'   => $id,
+			'type'   => (string) $post->post_type,
+			'action' => $action,
+			'status' => $status,
+			'from'   => $from,
+			'title'  => function_exists( 'mb_substr' ) ? mb_substr( $title, 0, 150 ) : substr( $title, 0, 150 ),
+			'url'    => (string) get_permalink( $id ),
+			'edit'   => 'deleted' === $action ? '' : (string) get_edit_post_link( $id, 'raw' ),
+			'by'     => ( $user && ! empty( $user->ID ) ) ? mb_substr( (string) $user->display_name, 0, 80 ) : '',
+		);
+		if ( ! self::$hooked ) {
+			self::$hooked = true;
+			add_action( 'shutdown', array( __CLASS__, 'flush' ), 5 );
 		}
 	}
 
@@ -98,6 +142,7 @@ class Activity {
 		}
 		self::$edited[ (int) $id ] = true;
 		self::add( (string) $after->post_type, 'edited' );
+		self::log( $after, 'edited', (string) $after->post_status );
 	}
 
 	/** A post was deleted for good (moving it to the bin is a status change, counted above). */
@@ -109,6 +154,7 @@ class Activity {
 			return;
 		}
 		self::add( (string) $post->post_type, 'deleted' );
+		self::log( $post, 'deleted', (string) $post->post_status );
 	}
 
 	/** The ids already counted as edited today (a new day starts empty). @return array<int, true> */
@@ -123,6 +169,9 @@ class Activity {
 
 	/** Writes what was counted in this request (read again just before, so two requests at once lose as little as possible). */
 	public static function flush() {
+		if ( self::$events ) {
+			self::flush_changes();
+		}
 		if ( ! self::$buffer ) {
 			return;
 		}
@@ -140,6 +189,31 @@ class Activity {
 		}
 		self::$buffer = array();
 		update_option( self::OPTION, self::prune( $data ), false );
+	}
+
+	/** Adds this request's changes to the stored list (read again just before), dropping the oldest beyond MAX_CHANGES or KEEP_DAYS. */
+	private static function flush_changes() {
+		$list = get_option( self::CHANGES_OPTION );
+		$list = is_array( $list ) ? $list : array();
+		$list = array_merge( $list, self::$events );
+		self::$events = array();
+		update_option( self::CHANGES_OPTION, self::prune_changes( $list ), false );
+	}
+
+	/** @param array<int, array<string, mixed>> $list */
+	public static function prune_changes( array $list, $now = null ) {
+		$cut  = gmdate( 'Y-m-d H:i:s', ( $now ? $now : time() ) - self::KEEP_DAYS * 86400 );
+		$list = array_values( array_filter( $list, function ( $e ) use ( $cut ) {
+			return is_array( $e ) && isset( $e['t'] ) && $e['t'] >= $cut;
+		} ) );
+		return count( $list ) > self::MAX_CHANGES ? array_slice( $list, -self::MAX_CHANGES ) : $list;
+	}
+
+	/** The newest changes, for the report (oldest first). @return array<int, array<string, mixed>> */
+	public static function changes() {
+		$list = get_option( self::CHANGES_OPTION );
+		$list = is_array( $list ) ? self::prune_changes( $list ) : array();
+		return array_slice( $list, -self::SEND_CHANGES );
 	}
 
 	/** The stored counts, with `since` set (the first day anything is recorded or reported). */
@@ -196,7 +270,17 @@ class Activity {
 				}
 			}
 		}
-		return array( 'since' => (string) $data['since'], 'days' => $days, 'types' => $labels );
+		foreach ( self::changes() as $e ) {
+			if ( empty( $e['type'] ) ) {
+				continue;
+			}
+			// the type names of changes too (a type with only changes still needs its plural name)
+			$object = function_exists( 'get_post_type_object' ) ? get_post_type_object( (string) $e['type'] ) : null;
+			if ( $object && ! empty( $object->public ) && ! isset( $labels[ $e['type'] ] ) ) {
+				$labels[ $e['type'] ] = isset( $object->labels->name ) ? (string) $object->labels->name : (string) $e['type'];
+			}
+		}
+		return array( 'since' => (string) $data['since'], 'days' => $days, 'types' => $labels, 'changes' => self::changes() );
 	}
 
 	/** For tests: forget what this request has counted. */
@@ -204,5 +288,7 @@ class Activity {
 		self::$buffer = array();
 		self::$edited = null;
 		self::$hooked = false;
+		self::$events = array();
+		self::$seq    = 0;
 	}
 }

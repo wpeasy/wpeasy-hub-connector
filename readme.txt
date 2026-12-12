@@ -4,7 +4,7 @@ Tags: management, updates, monitoring
 Requires at least: 6.0
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 0.20.0
+Stable tag: 0.21.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -18,6 +18,9 @@ After that the website reports, once a day, its WordPress and PHP versions, its 
 Every report is signed with a secret agreed at pairing, so the Hub can tell it really came from this website.
 
 == Changelog ==
+
+= 0.21.0 =
+* Each change to content is now listed (what it was, the title, a link to view or edit it, and the name of the person), not only counted, so the client report can show exactly what changed. Never the content itself or an email address.
 
 = 0.20.0 =
 * The report now carries counts of content changes, for the client report: how many posts, pages and other content types were added, edited and deleted each day, and how many were published, moved to draft, made pending, private or scheduled, or trashed. Counts only: never a title, a word of the content or who made the change. Media files, menus, templates, orders and form entries are not counted. Counting starts the day this version first runs.
