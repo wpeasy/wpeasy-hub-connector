@@ -113,6 +113,7 @@ class Report {
 			'themes'         => $themes,
 			'admins'         => array_values( $admins ),
 			'user_roles'     => $user_roles,
+			'activity'       => Activity::report(), // counts only: how many posts, pages and other content were added, edited, deleted or changed status, per day and type
 			'shield'         => Shield::status(),
 			'auto_updates_held' => AutoUpdates::held(),
 			'backups'        => Backup::stats(), // keyed by ID above: a user whose role is stored twice in the database comes back twice

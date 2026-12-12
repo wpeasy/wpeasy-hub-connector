@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       WP Easy Hub Connector
  * Description:       Pairs this website with your WP Easy Hub. Reports the WordPress and PHP versions and any updates waiting, once a day.
- * Version:           0.19.2
+ * Version:           0.20.0
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * Author:            WP Easy
@@ -16,7 +16,7 @@ namespace WPEasy\HubConnector;
 
 defined( 'ABSPATH' ) || exit;
 
-const VERSION = '0.19.2';
+const VERSION = '0.20.0';
 const OPTION  = 'wpeasy_hub_connector';
 const CRON    = 'wpeasy_hub_connector_report';
 const BACKUPS = 'wpeasy_hub_connector_backups';
@@ -24,6 +24,7 @@ const BACKUPS = 'wpeasy_hub_connector_backups';
 require_once __DIR__ . '/includes/Signature.php';
 require_once __DIR__ . '/includes/Store.php';
 require_once __DIR__ . '/includes/Client.php';
+require_once __DIR__ . '/includes/Activity.php';
 require_once __DIR__ . '/includes/Report.php';
 require_once __DIR__ . '/includes/AutoUpdates.php';
 require_once __DIR__ . '/includes/CacheClear.php';
@@ -68,6 +69,7 @@ add_action( CRON, array( Client::class, 'send_report' ) );
 add_action( BACKUPS, array( Backup::class, 'maintain' ) );
 Settings::init();
 Updater::init();
+Activity::init();
 Login::init();
 PortalLink::init();
 Remote::init();
