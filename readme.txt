@@ -4,7 +4,7 @@ Tags: management, updates, monitoring
 Requires at least: 6.0
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 0.21.0
+Stable tag: 0.22.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -18,6 +18,9 @@ After that the website reports, once a day, its WordPress and PHP versions, its 
 Every report is signed with a secret agreed at pairing, so the Hub can tell it really came from this website.
 
 == Changelog ==
+
+= 0.22.0 =
+* Paid plugins and themes that announce their own updates (Gravity Forms, Divi, WPBakery and others) are now seen by the Hub. The website used to answer the Hub's report and update requests before these plugins had switched their update announcement on, so WordPress showed "a new version is available" while the Hub was told nothing was waiting. These two requests now wait until WordPress has finished loading. The Hub can also update them, with the same backup first and automatic put-back as any other update.
 
 = 0.21.0 =
 * Each change to content is now listed (what it was, the title, a link to view or edit it, and the name of the person), not only counted, so the client report can show exactly what changed. Never the content itself or an email address.

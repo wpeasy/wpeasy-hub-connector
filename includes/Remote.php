@@ -18,10 +18,18 @@ class Remote {
 		add_action( 'init', array( __CLASS__, 'maybe_handle' ), 1 );
 	}
 
-	/** Is this a request that must wait until WordPress has loaded completely? */
+	/**
+	 * Is this a request that must wait until WordPress has loaded completely?
+	 *  - restore_finish with permalinks: WordPress only rebuilds its address rules once it has finished loading.
+	 *  - report and update: a paid plugin or theme (Gravity Forms, Divi, WPBakery...) switches its own "a new version is available" answer on when WordPress runs `init`, which is after this
+	 *    plugin's first look at the request. Answered earlier, the website would tell the Hub "nothing is waiting" for them while WordPress itself says there is an update (seen 2026-12-16).
+	 */
 	public static function needs_full_load( $body ) {
 		$data = json_decode( (string) $body, true );
-		return is_array( $data ) && isset( $data['action'] ) && 'restore_finish' === $data['action'] && ! empty( $data['permalinks'] );
+		if ( ! is_array( $data ) || ! isset( $data['action'] ) ) {
+			return false;
+		}
+		return in_array( $data['action'], array( 'report', 'update' ), true ) || ( 'restore_finish' === $data['action'] && ! empty( $data['permalinks'] ) );
 	}
 
 	public static function maybe_handle() {
