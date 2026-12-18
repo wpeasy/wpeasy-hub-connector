@@ -35,6 +35,9 @@ class Runner {
 		if ( 'core' === $kind ) {
 			return self::core( $wanted );
 		}
+		if ( 'translation' === $kind ) {
+			return self::translations();
+		}
 		return self::fail( __( 'That is not something the Hub can update.', 'wpeasy-hub-connector' ) );
 	}
 
@@ -229,6 +232,52 @@ class Runner {
 			return self::put_back( 'theme', $backup, $source, null, false, false, $e->getMessage(), $from );
 		}
 		return array( 'ok' => true, 'status' => 'updated', 'message' => '', 'from' => $from, 'to' => (string) wp_get_theme( $slug )->get( 'Version' ), 'backup' => true );
+	}
+
+	/**
+	 * Installs every translation (language pack) waiting, with WordPress's own language updater. Only language files change (in wp-content/languages), so there is no
+	 * backup and nothing to put back. A person's deferral (WordPress 7.2) is respected, because the list comes from Translations::waiting().
+	 */
+	private static function translations() {
+		require_once ABSPATH . 'wp-admin/includes/update.php';
+		// WordPress keeps its list of updates for 12 hours (and only learns a language's packs for plugins and themes when it asks again), so ask afresh.
+		delete_site_transient( 'update_plugins' );
+		delete_site_transient( 'update_themes' );
+		wp_version_check( array(), true );
+		wp_update_plugins();
+		wp_update_themes();
+		$items = array();
+		foreach ( (array) wp_get_translation_updates() as $u ) {
+			if ( ! function_exists( 'wp_is_translation_update_deferred' ) || ! wp_is_translation_update_deferred( $u ) ) {
+				$items[] = $u;
+			}
+		}
+		$before = count( $items );
+		if ( 0 === $before ) {
+			return array( 'ok' => true, 'status' => 'updated', 'message' => __( 'No translations were waiting.', 'wpeasy-hub-connector' ), 'from' => '0', 'to' => '0', 'backup' => false, 'count' => 0 );
+		}
+		$skin   = self::skin();
+		$result = ( new \Language_Pack_Upgrader( $skin ) )->bulk_upgrade( $items );
+		$done   = 0;
+		foreach ( is_array( $result ) ? $result : array() as $one ) {
+			if ( $one && ! is_wp_error( $one ) ) {
+				++$done;
+			}
+		}
+		// Look again, so the Hub sees what is still waiting (installing a language can also reveal packs for plugins and themes that were not listed before).
+		delete_site_transient( 'update_plugins' );
+		delete_site_transient( 'update_themes' );
+		wp_version_check( array(), true );
+		wp_update_plugins();
+		wp_update_themes();
+		$after = count( Translations::waiting() );
+		$extra = array( 'from' => (string) $before, 'to' => (string) $after, 'backup' => false, 'count' => $done );
+		if ( 0 === $done ) {
+			$why = is_wp_error( $result ) ? $result->get_error_message() : (string) self::why_not( false, $skin );
+			return self::fail( '' !== $why && __( 'WordPress could not update it.', 'wpeasy-hub-connector' ) !== $why ? $why : __( 'WordPress could not install the translations.', 'wpeasy-hub-connector' ), $extra );
+		}
+		$message = $done < $before ? sprintf( /* translators: 1: installed, 2: asked for */ __( 'Installed %1$d of %2$d translations.', 'wpeasy-hub-connector' ), $done, $before ) : '';
+		return array( 'ok' => true, 'status' => 'updated', 'message' => $message ) + $extra;
 	}
 
 	/** WordPress itself: no backup is possible (it is the whole site), so this only updates, checks and reports. */

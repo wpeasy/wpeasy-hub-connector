@@ -111,6 +111,7 @@ class Report {
 			'core_update'    => $core,
 			'plugins'        => $plugins,
 			'themes'         => $themes,
+			'translations'   => Translations::waiting(), // language packs waiting to be installed (type, slug, language): the Hub lists them and can install them
 			'admins'         => array_values( $admins ),
 			'user_roles'     => $user_roles,
 			'activity'       => Activity::report(), // counts only: how many posts, pages and other content were added, edited, deleted or changed status, per day and type
